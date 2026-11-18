@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@300..700&display=swap');
+
 * {
     margin: 0;
     padding: 0;
@@ -5,9 +7,10 @@
 }
 
 body {
-    font-family: 'Arial', sans-serif;
-    background-color: #4F4D4D;
-    height: 100vh;
+    font-family: 'Fredoka', 'Arial', sans-serif;
+    background-color: #ffffff;
+    min-height: 100vh;
+    padding: 20px;
 
     display: flex;
     justify-content: center;
@@ -15,37 +18,45 @@ body {
 }
 
 .login-container {
-    background-color: white;
-    width: 400px;
-    padding: 40px;
-    border-radius: 15px;   
+    width: 100%;
+    max-width: 340px;
 }
 
 h1 {
-    color: #a78bfa;
+    color: #333333;
     text-align: center;
-    font-size: 42px;
-    margin-bottom: 10px;
-}
-
-h2 {
-    text-align: center;
-    color: #4F4D4D;
-    margin-bottom: 30px;
+    font-size: 36px;
+    margin-bottom: 24px;
 }
 
 label {
     display: block;
-    margin-top: 15px;
-    margin-bottom: 5px;
-    font-weight: bold;
+    margin-top: 16px;
+    margin-bottom: 6px;
+    font-weight: 600;
+    font-size: 14px;
+    color: #444444;
 }
 
 input {
     width: 100%;
     padding: 12px;
-    border: 1px solid #ccc;
+    font-family: inherit;
+    font-size: 15px;
+    color: #333333;
+    background-color: #f2f2f2;
+    border: 1px solid transparent;
     border-radius: 8px;
+    outline: none;
+    transition: border-color 0.2s ease;
+}
+
+input::placeholder {
+    color: #9a9a9a;
+}
+
+input:focus {
+    border-color: #666666;
 }
 
 button {
@@ -53,28 +64,54 @@ button {
     margin-top: 25px;
     padding: 12px;
 
-    background-color: #7f50cd;
-    color: white;
+    background-color: #444444;
+    color: #ffffff;
 
     border: none;
-    border-radius: 25px;
+    border-radius: 8px;
 
+    font-family: inherit;
     font-size: 16px;
-    font-weight: bold;
+    font-weight: 600;
     cursor: pointer;
+    transition: background-color 0.2s ease;
 }
 
 button:hover {
-    background-color: #6d3fba;
+    background-color: #222222;
+}
+
+#login-error {
+    margin-top: 12px;
+    text-align: center;
+    font-size: 14px;
+    color: #444444;
 }
 
 .signup-text {
     text-align: center;
-    margin-top: 20px;
+    margin-top: 24px;
+    font-size: 14px;
+    color: #777777;
 }
 
 .signup-text a {
-    color: #7f50cd;
+    color: #333333;
+    text-decoration: underline;
+    font-weight: 600;
+}
+
+.back-link {
+    position: absolute;
+    top: 24px;
+    left: 24px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #777777;
     text-decoration: none;
-    font-weight: bold;
+    transition: color 0.2s ease;
+}
+
+.back-link:hover {
+    color: #333333;
 }
