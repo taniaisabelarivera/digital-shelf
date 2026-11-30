@@ -30,23 +30,34 @@
       </form>
     </div>
 
-    <div class="trending-bar">
-      <h2 class="trending_header">Trending:</h2>
-      <div class="nav-buttons">
-        <button type="button" id="b1" aria-label="Previous trending movies">&lt;</button>
-        <button type="button" id="b2" aria-label="Next trending movies">&gt;</button>
+    <!-- Hidden while the user is searching -->
+    <!-- The suggestion bars-->>
+    <div id="home-sections">
+      <div class="trending-bar">
+        <h2 class="trending_header">Trending:</h2>
+        <div class="nav-buttons">
+          <button type="button" id="b1" aria-label="Previous trending movies">&lt;</button>
+          <button type="button" id="b2" aria-label="Next trending movies">&gt;</button>
+        </div>
       </div>
-    </div>
-    <div id="trending-content" class="movie-grid"></div>
+      <div id="trending-content" class="movie-grid"></div>
 
-    <div class="new-bar">
-      <h3 class="new_header">Latest:</h3>
-      <div class="nav-buttons">
-        <button type="button" id="b3" aria-label="Previous new movies">&lt;</button>
-        <button type="button" id="b4" aria-label="Next new movies">&gt;</button>
+      <div class="new-bar">
+        <h3 class="new_header">Latest:</h3>
+        <div class="nav-buttons">
+          <button type="button" id="b3" aria-label="Previous new movies">&lt;</button>
+          <button type="button" id="b4" aria-label="Next new movies">&gt;</button>
+        </div>
       </div>
+      <div id="new-content" class="movie-grid"></div>
     </div>
-    <div id="new-content" class="movie-grid"></div>
+
+    <!-- Only show results when user types something in the search bar -->
+    <section id="search-section" hidden>
+      <h2 class="trending_header">Results</h2>
+      <p id="search-status" role="status"></p>
+      <div id="search-content" class="movie-grid"></div>
+    </section>
   </main>
 
   <footer>
