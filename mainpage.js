@@ -22,8 +22,8 @@ function displayMovies(movies, container) {
     link.innerHTML = `
       <img src="${movieImg}" alt="${esc(movie.title)} poster">
       <div class="movie-title">${esc(movie.title)}</div>
-      <div class="movie-info">Release Date: ${esc(movie.release_date)}</div>
-      <div class="movie-info">Rating: ${movie.vote_average.toFixed(1)}</div>
+      <div class="movie-info">Release Date: ${esc(movie.release_date || "N/A")}</div>
+      <div class="movie-info">Rating: ${(movie.vote_average || 0).toFixed(1)}</div>
     `;
 
     box.append(link, createShelfControls(movie, { compact: true }));
@@ -82,7 +82,7 @@ document.getElementById('b2').addEventListener('click', () => showNext(trendingS
 document.getElementById('b3').addEventListener('click', () => showPrevious(newMoviesState));
 document.getElementById('b4').addEventListener('click', () => showNext(newMoviesState));
 
-document.querySelector(".btn-login").addEventListener("click", () => {
+document.querySelector(".btn-login")?.addEventListener("click", () => {
   window.location.href = "/login.html";
 });
 
@@ -94,4 +94,61 @@ Promise.all([getTrendingMovies('week'), shelfReady]).then(([movies]) => {
 Promise.all([getNewMovies(), shelfReady]).then(([movies]) => {
   newMoviesState.movies = movies;
   renderPage(newMoviesState);
+});
+
+// ---------- Live search ----------
+const searchInput = document.getElementById("query");
+const searchForm = document.getElementById("search-form");
+const homeSections = document.getElementById("home-sections");
+const searchSection = document.getElementById("search-section");
+const searchContent = document.getElementById("search-content");
+const searchStatus = document.getElementById("search-status");
+
+let searchTimer;
+let searchRequestId = 0;
+
+async function runSearch(text) {
+  const myRequest = ++searchRequestId;
+
+  // Check if the seach bar is empty then display trending and new bar
+  if (!text) {
+    searchSection.hidden = true;
+    homeSections.hidden = false;
+    return;
+  }
+
+  // Hides the trending and new movies, and shows the search results
+  homeSections.hidden = true;
+  searchSection.hidden = false;
+  searchStatus.textContent = "Searching...";
+
+  try {
+    // API call for TMDB's search endpoint
+    const url = `${BASE}/search/movie?api_key=${KEY}&query=${encodeURIComponent(text)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+    const data = await res.json();
+
+    if (myRequest !== searchRequestId) return;
+
+    await shelfReady;
+    if (myRequest !== searchRequestId) return;
+    displayMovies(data.results, searchContent);
+    searchStatus.textContent = data.results.length ? "" : `No movies found for "${text}".`;
+  } catch (err) {
+    console.error(err);
+    if (myRequest === searchRequestId) searchStatus.textContent = "Sorry, search failed. Try again.";
+  }
+}
+
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => runSearch(searchInput.value.trim()), 300);
+});
+
+// Enter searches immediately and doesn't reload the page
+searchForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  clearTimeout(searchTimer);
+  runSearch(searchInput.value.trim());
 });
