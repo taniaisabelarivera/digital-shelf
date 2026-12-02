@@ -1,16 +1,21 @@
-import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
+import { pool } from "../server/db.js";
 import { hashPassword } from "../server/password.js";
 
-const db = new DatabaseSync(new URL("./shelf.db", import.meta.url).pathname);
-db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
+const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
 
-if (process.argv.includes("--seed")) {
-  db.exec(readFileSync(new URL("./seed.sql", import.meta.url), "utf8"));
-  const setHash = db.prepare("UPDATE users SET password_hash = ? WHERE id = ?");
-  for (const { id } of db.prepare("SELECT id FROM users WHERE password_hash = 'placeholder'").all()) {
-    setHash.run(hashPassword("password123"), id);
+try {
+  await pool.query(read("schema.sql"));
+
+  if (process.argv.includes("--seed")) {
+    await pool.query(read("seed.sql"));
+    const { rows } = await pool.query("select id from users where password_hash = 'placeholder'");
+    for (const { id } of rows) {
+      await pool.query("update users set password_hash = $1 where id = $2", [hashPassword("password123"), id]);
+    }
+    console.log("Demo logins: alex@csu.fullerton.edu / password123 (also bree@, cam@, dani@)");
   }
-  console.log("Demo logins: alex@csu.fullerton.edu / password123 (also bree@, cam@, dani@)");
+  console.log("Database ready (Supabase Postgres).");
+} finally {
+  await pool.end();
 }
-console.log("Database ready: db/shelf.db");

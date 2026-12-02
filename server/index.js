@@ -1,29 +1,25 @@
 import express from "express";
-import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import * as db from "./db.js";
 import { hashPassword, verifyPassword } from "./password.js";
+
 const PORT = process.env.PORT || 3000;
-const DB_PATH = new URL("../db/shelf.db", import.meta.url).pathname;
 const DIST = new URL("../dist", import.meta.url).pathname;
 
-if (!existsSync(DB_PATH)) {
-  console.error("Database not found. Run `npm run db:init` first.");
+try {
+  await db.query("select 1");
+} catch (err) {
+  console.error("Can't connect to the database. Check DATABASE_URL in .env, then run `npm run db:init`.");
+  console.error(err.message);
   process.exit(1);
-}
-
-const db = new DatabaseSync(DB_PATH);
-db.exec("PRAGMA foreign_keys = ON");
-
-if (!db.prepare("PRAGMA table_info(users)").all().some((c) => c.name === "bio")) {
-  db.exec("ALTER TABLE users ADD COLUMN bio TEXT");
 }
 
 const app = express();
 app.use(express.json({ limit: "250kb" }));
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
-const sessions = new Map(); // token -> { userId, expires }
+const sessions = new Map(); // token -> { userId, expires }  (in-memory: lost on restart)
 
 function getCookie(req, name) {
   const found = (req.headers.cookie || "").split(/;\s*/).find((c) => c.startsWith(name + "="));
@@ -64,10 +60,12 @@ setInterval(() => {
 }, 60 * 60 * 1000).unref();
 
 const isStr = (v) => typeof v === "string";
+const UNIQUE_VIOLATION = "23505";
+const INT_MAX = 2_147_483_647; // Postgres `integer` range
 
 function toInt(v, fallback = null) {
   const n = Number(v);
-  return Number.isInteger(n) ? n : fallback;
+  return Number.isInteger(n) && Math.abs(n) <= INT_MAX ? n : fallback;
 }
 
 const attempts = new Map();
@@ -84,11 +82,10 @@ function noteFailure(ip) {
   else rec.count++;
 }
 
-function findUserByName(username) {
-  return db.prepare("SELECT id, username FROM users WHERE username = ?").get(String(username));
-}
+const findUserByName = (username) =>
+  db.one("SELECT id, username FROM users WHERE username = $1", [String(username)]);
 
-app.post("/api/signup", (req, res) => {
+app.post("/api/signup", async (req, res) => {
   const { username, email, password } = req.body ?? {};
   if (!isStr(username) || !/^[\w.-]{3,30}$/.test(username))
     return res.status(400).json({ error: "Username must be 3-30 letters, numbers, . _ or -" });
@@ -98,28 +95,26 @@ app.post("/api/signup", (req, res) => {
     return res.status(400).json({ error: "Password must be at least 8 characters." });
 
   try {
-    const r = db
-      .prepare("INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)")
-      .run(username, email.trim(), hashPassword(password));
-    startSession(res, Number(r.lastInsertRowid));
+    const user = await db.one(
+      "INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id",
+      [username, email.trim(), hashPassword(password)]
+    );
+    startSession(res, user.id);
     res.status(201).json({ username });
   } catch (err) {
-    if (String(err.message).includes("UNIQUE"))
+    if (err.code === UNIQUE_VIOLATION)
       return res.status(409).json({ error: "That username or email is already taken." });
-    console.error(err);
-    res.status(500).json({ error: "Server error" });
+    throw err;
   }
 });
 
-app.post("/api/login", (req, res) => {
+app.post("/api/login", async (req, res) => {
   if (throttled(req.ip)) return res.status(429).json({ error: "Too many attempts. Try again later." });
   const { email, password } = req.body ?? {};
   if (!isStr(email) || !isStr(password))
     return res.status(400).json({ error: "Email and password are required." });
 
-  const user = db
-    .prepare("SELECT id, username, password_hash FROM users WHERE email = ?")
-    .get(email.trim());
+  const user = await db.one("SELECT id, username, password_hash FROM users WHERE email = $1", [email.trim()]);
   if (!user || !verifyPassword(password, user.password_hash)) {
     noteFailure(req.ip);
     return res.status(401).json({ error: "Invalid email or password." });
@@ -135,14 +130,13 @@ app.post("/api/logout", (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/me", requireAuth, (req, res) => {
-  const me = db
-    .prepare(
-      `SELECT u.username, u.email, u.dob, u.bio, u.avatar_url, u.created_at,
-              s.movies_completed, s.movies_dropped, s.friends_made
-       FROM users u JOIN user_stats s ON s.user_id = u.id WHERE u.id = ?`
-    )
-    .get(req.userId);
+app.get("/api/me", requireAuth, async (req, res) => {
+  const me = await db.one(
+    `SELECT u.username, u.email, u.dob, u.bio, u.avatar_url, u.created_at,
+            s.movies_completed, s.movies_dropped, s.friends_made
+     FROM users u JOIN user_stats s ON s.user_id = u.id WHERE u.id = $1`,
+    [req.userId]
+  );
   if (!me) return res.status(401).json({ error: "Not logged in" });
   res.json(me);
 });
@@ -155,46 +149,47 @@ function validDate(s) {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-app.patch("/api/me", requireAuth, (req, res) => {
+app.patch("/api/me", requireAuth, async (req, res) => {
   const b = req.body ?? {};
   const sets = [];
   const vals = [];
+  const set = (col, val) => {
+    vals.push(val);
+    sets.push(`${col} = $${vals.length}`);
+  };
   const bad = (msg) => res.status(400).json({ error: msg });
 
   if (b.username !== undefined) {
     if (!isStr(b.username) || !/^[\w.-]{3,30}$/.test(b.username))
       return bad("Username must be 3-30 letters, numbers, . _ or -");
-    sets.push("username = ?");
-    vals.push(b.username);
+    set("username", b.username);
   }
   if (b.bio !== undefined) {
     if (b.bio !== null && (!isStr(b.bio) || b.bio.length > 300))
       return bad("Bio can be at most 300 characters.");
-    sets.push("bio = ?");
-    vals.push(b.bio?.trim() || null);
+    set("bio", b.bio?.trim() || null);
   }
   if (b.dob !== undefined) {
     const dob = b.dob || null;
     const today = new Date().toISOString().slice(0, 10);
     if (dob !== null && (!isStr(dob) || !validDate(dob) || dob < "1900-01-01" || dob > today))
       return bad("Enter a valid date of birth.");
-    sets.push("dob = ?");
-    vals.push(dob);
+    set("dob", dob);
   }
   if (b.avatar_url !== undefined) {
     const a = b.avatar_url || null;
     if (a !== null && (!isStr(a) || a.length > 150000 || !AVATAR_RE.test(a)))
       return bad("Photo must be a PNG, JPEG or WebP image.");
-    sets.push("avatar_url = ?");
-    vals.push(a);
+    set("avatar_url", a);
   }
   if (!sets.length) return bad("Nothing to update.");
 
+  vals.push(req.userId);
   try {
-    db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE id = ?`).run(...vals, req.userId);
+    await db.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${vals.length}`, vals);
     res.json({ ok: true });
   } catch (err) {
-    if (String(err.message).includes("UNIQUE"))
+    if (err.code === UNIQUE_VIOLATION)
       return res.status(409).json({ error: "That username is already taken." });
     throw err;
   }
@@ -202,29 +197,27 @@ app.patch("/api/me", requireAuth, (req, res) => {
 
 const STATUSES = ["planned", "watching", "completed", "dropped"];
 
-app.get("/api/shelf", requireAuth, (req, res) => {
+app.get("/api/shelf", requireAuth, async (req, res) => {
   res.json(
-    db
-      .prepare(
-        `SELECT tmdb_id, status, liked, rating, title, poster_path, release_date
-         FROM user_movies WHERE user_id = ? ORDER BY updated_at DESC`
-      )
-      .all(req.userId)
+    await db.all(
+      `SELECT tmdb_id, status, liked, rating, title, poster_path, release_date
+       FROM user_movies WHERE user_id = $1 ORDER BY updated_at DESC`,
+      [req.userId]
+    )
   );
 });
 
-app.get("/api/shelf/:tmdbId", requireAuth, (req, res) => {
-  const row = db
-    .prepare(
-      `SELECT tmdb_id, status, liked, rating, title, poster_path, release_date
-       FROM user_movies WHERE user_id = ? AND tmdb_id = ?`
-    )
-    .get(req.userId, toInt(req.params.tmdbId, -1));
+app.get("/api/shelf/:tmdbId", requireAuth, async (req, res) => {
+  const row = await db.one(
+    `SELECT tmdb_id, status, liked, rating, title, poster_path, release_date
+     FROM user_movies WHERE user_id = $1 AND tmdb_id = $2`,
+    [req.userId, toInt(req.params.tmdbId, -1)]
+  );
   if (!row) return res.status(404).json({ error: "Not on your shelf" });
   res.json(row);
 });
 
-app.put("/api/shelf/:tmdbId", requireAuth, (req, res) => {
+app.put("/api/shelf/:tmdbId", requireAuth, async (req, res) => {
   const tmdbId = toInt(req.params.tmdbId);
   if (!tmdbId || tmdbId < 1) return res.status(400).json({ error: "Invalid movie id." });
 
@@ -237,9 +230,10 @@ app.put("/api/shelf/:tmdbId", requireAuth, (req, res) => {
     if (b[f] != null && (!isStr(b[f]) || b[f].length > 300))
       return res.status(400).json({ error: `Invalid ${f}.` });
 
-  const old = db
-    .prepare("SELECT * FROM user_movies WHERE user_id = ? AND tmdb_id = ?")
-    .get(req.userId, tmdbId);
+  const old = await db.one("SELECT * FROM user_movies WHERE user_id = $1 AND tmdb_id = $2", [
+    req.userId,
+    tmdbId,
+  ]);
 
   const next = {
     status: b.status ?? old?.status ?? "planned",
@@ -250,77 +244,75 @@ app.put("/api/shelf/:tmdbId", requireAuth, (req, res) => {
     release_date: b.release_date ?? old?.release_date ?? null,
   };
 
-  db.prepare(
+  await db.query(
     `INSERT INTO user_movies (user_id, tmdb_id, status, liked, rating, title, poster_path, release_date, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
      ON CONFLICT (user_id, tmdb_id) DO UPDATE SET
        status = excluded.status, liked = excluded.liked, rating = excluded.rating,
        title = excluded.title, poster_path = excluded.poster_path,
-       release_date = excluded.release_date, updated_at = datetime('now')`
-  ).run(req.userId, tmdbId, next.status, next.liked, next.rating, next.title, next.poster_path, next.release_date);
+       release_date = excluded.release_date, updated_at = now()`,
+    [req.userId, tmdbId, next.status, next.liked, next.rating, next.title, next.poster_path, next.release_date]
+  );
 
   res.status(old ? 200 : 201).json({ tmdb_id: tmdbId, ...next });
 });
 
-app.delete("/api/shelf/:tmdbId", requireAuth, (req, res) => {
-  const r = db
-    .prepare("DELETE FROM user_movies WHERE user_id = ? AND tmdb_id = ?")
-    .run(req.userId, toInt(req.params.tmdbId, -1));
-  if (!r.changes) return res.status(404).json({ error: "Not on your shelf" });
+app.delete("/api/shelf/:tmdbId", requireAuth, async (req, res) => {
+  const r = await db.query("DELETE FROM user_movies WHERE user_id = $1 AND tmdb_id = $2", [
+    req.userId,
+    toInt(req.params.tmdbId, -1),
+  ]);
+  if (!r.rowCount) return res.status(404).json({ error: "Not on your shelf" });
   res.json({ ok: true });
 });
 
-app.get("/api/matches", requireAuth, (req, res) => {
+app.get("/api/matches", requireAuth, async (req, res) => {
   res.json(
-    db
-      .prepare(
-        `SELECT u.username, COUNT(*) AS shared_likes,
-                ROUND(100.0 * COUNT(*) /
-                  ((SELECT COUNT(*) FROM user_movies WHERE user_id = :me AND liked = 1)
-                   + (SELECT COUNT(*) FROM user_movies WHERE user_id = o.user_id AND liked = 1)
-                   - COUNT(*)), 1) AS similarity
-         FROM user_movies mine
-         JOIN user_movies o ON o.tmdb_id = mine.tmdb_id AND o.liked = 1 AND o.user_id <> :me
-         JOIN users u ON u.id = o.user_id
-         WHERE mine.user_id = :me AND mine.liked = 1
-         GROUP BY o.user_id ORDER BY similarity DESC LIMIT 10`
-      )
-      .all({ me: req.userId })
+    await db.all(
+      `SELECT u.username, COUNT(*) AS shared_likes,
+              ROUND(100.0 * COUNT(*) /
+                ((SELECT COUNT(*) FROM user_movies WHERE user_id = $1 AND liked = 1)
+                 + (SELECT COUNT(*) FROM user_movies WHERE user_id = o.user_id AND liked = 1)
+                 - COUNT(*)), 1) AS similarity
+       FROM user_movies mine
+       JOIN user_movies o ON o.tmdb_id = mine.tmdb_id AND o.liked = 1 AND o.user_id <> $1
+       JOIN users u ON u.id = o.user_id
+       WHERE mine.user_id = $1 AND mine.liked = 1
+       GROUP BY o.user_id, u.username ORDER BY similarity DESC LIMIT 10`,
+      [req.userId]
+    )
   );
 });
 
-app.get("/api/users/:username", requireAuth, (req, res) => {
-  const user = db
-    .prepare(
-      `SELECT u.id, u.username, u.bio, u.avatar_url, u.created_at,
-              s.movies_completed, s.movies_dropped, s.friends_made
-       FROM users u JOIN user_stats s ON s.user_id = u.id WHERE u.username = ?`
-    )
-    .get(req.params.username);
+app.get("/api/users/:username", requireAuth, async (req, res) => {
+  const user = await db.one(
+    `SELECT u.id, u.username, u.bio, u.avatar_url, u.created_at,
+            s.movies_completed, s.movies_dropped, s.friends_made
+     FROM users u JOIN user_stats s ON s.user_id = u.id WHERE u.username = $1`,
+    [req.params.username]
+  );
   if (!user) return res.status(404).json({ error: "User not found" });
 
-  const liked = db
-    .prepare(
-      `SELECT tmdb_id, title, poster_path, release_date FROM user_movies
-       WHERE user_id = ? AND liked = 1 ORDER BY updated_at DESC LIMIT 50`
-    )
-    .all(user.id);
+  const liked = await db.all(
+    `SELECT tmdb_id, title, poster_path, release_date FROM user_movies
+     WHERE user_id = $1 AND liked = 1 ORDER BY updated_at DESC LIMIT 50`,
+    [user.id]
+  );
   const { id, ...profile } = user;
   res.json({ ...profile, liked });
 });
 
-app.get("/api/friends", requireAuth, (req, res) => {
-  const rows = db
-    .prepare(
-      `SELECT f.status, f.created_at,
-              CASE WHEN f.requester_id = :me THEN 'outgoing' ELSE 'incoming' END AS direction,
-              u.username
-       FROM friendships f
-       JOIN users u ON u.id = CASE WHEN f.requester_id = :me THEN f.addressee_id ELSE f.requester_id END
-       WHERE (f.requester_id = :me OR f.addressee_id = :me) AND f.status IN ('pending','accepted')
-       ORDER BY f.created_at DESC`
-    )
-    .all({ me: req.userId });
+app.get("/api/friends", requireAuth, async (req, res) => {
+  const rows = await db.all(
+    `SELECT f.status, f.created_at,
+            CASE WHEN f.requester_id = $1 THEN 'outgoing' ELSE 'incoming' END AS direction,
+            u.username
+     FROM friendships f
+     JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+     WHERE (f.requester_id = $1 OR f.addressee_id = $1) AND f.status IN ('pending','accepted')
+     ORDER BY f.created_at DESC`,
+    [req.userId]
+  );
   res.json({
     friends: rows.filter((r) => r.status === "accepted"),
     incoming: rows.filter((r) => r.status === "pending" && r.direction === "incoming"),
@@ -328,85 +320,86 @@ app.get("/api/friends", requireAuth, (req, res) => {
   });
 });
 
-app.post("/api/friends/:username", requireAuth, (req, res) => {
-  const other = findUserByName(req.params.username);
+app.post("/api/friends/:username", requireAuth, async (req, res) => {
+  const other = await findUserByName(req.params.username);
   if (!other) return res.status(404).json({ error: "User not found" });
   if (other.id === req.userId) return res.status(400).json({ error: "You can't friend yourself." });
 
-  const existing = db
-    .prepare(
-      `SELECT requester_id, addressee_id, status FROM friendships
-       WHERE (requester_id = :a AND addressee_id = :b) OR (requester_id = :b AND addressee_id = :a)`
-    )
-    .get({ a: req.userId, b: other.id });
+  const existing = await db.one(
+    `SELECT requester_id, addressee_id, status FROM friendships
+     WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)`,
+    [req.userId, other.id]
+  );
 
   if (existing) {
     if (existing.status === "accepted") return res.status(409).json({ error: "Already friends." });
     if (existing.status === "pending" && existing.requester_id === other.id) {
-      db.prepare(
-        "UPDATE friendships SET status = 'accepted' WHERE requester_id = ? AND addressee_id = ?"
-      ).run(other.id, req.userId);
+      await db.query(
+        "UPDATE friendships SET status = 'accepted' WHERE requester_id = $1 AND addressee_id = $2",
+        [other.id, req.userId]
+      );
       return res.json({ status: "accepted" });
     }
     if (existing.status === "pending") return res.status(409).json({ error: "Request already sent." });
-    db.prepare("DELETE FROM friendships WHERE requester_id = ? AND addressee_id = ?").run(
+    await db.query("DELETE FROM friendships WHERE requester_id = $1 AND addressee_id = $2", [
       existing.requester_id,
-      existing.addressee_id
-    );
+      existing.addressee_id,
+    ]);
   }
 
-  db.prepare("INSERT INTO friendships (requester_id, addressee_id) VALUES (?, ?)").run(req.userId, other.id);
+  await db.query("INSERT INTO friendships (requester_id, addressee_id) VALUES ($1, $2)", [
+    req.userId,
+    other.id,
+  ]);
   res.status(201).json({ status: "pending" });
 });
 
 function answerRequest(status) {
-  return (req, res) => {
-    const other = findUserByName(req.params.username);
+  return async (req, res) => {
+    const other = await findUserByName(req.params.username);
     if (!other) return res.status(404).json({ error: "User not found" });
-    const r = db
-      .prepare(
-        `UPDATE friendships SET status = ?
-         WHERE requester_id = ? AND addressee_id = ? AND status = 'pending'`
-      )
-      .run(status, other.id, req.userId);
-    if (!r.changes) return res.status(404).json({ error: "No pending request from that user." });
+    const r = await db.query(
+      `UPDATE friendships SET status = $1
+       WHERE requester_id = $2 AND addressee_id = $3 AND status = 'pending'`,
+      [status, other.id, req.userId]
+    );
+    if (!r.rowCount) return res.status(404).json({ error: "No pending request from that user." });
     res.json({ status });
   };
 }
 app.post("/api/friends/:username/accept", requireAuth, answerRequest("accepted"));
 app.post("/api/friends/:username/decline", requireAuth, answerRequest("declined"));
 
-app.delete("/api/friends/:username", requireAuth, (req, res) => {
-  const other = findUserByName(req.params.username);
+app.delete("/api/friends/:username", requireAuth, async (req, res) => {
+  const other = await findUserByName(req.params.username);
   if (!other) return res.status(404).json({ error: "User not found" });
-  const r = db
-    .prepare(
-      `DELETE FROM friendships
-       WHERE (requester_id = :a AND addressee_id = :b) OR (requester_id = :b AND addressee_id = :a)`
-    )
-    .run({ a: req.userId, b: other.id });
-  if (!r.changes) return res.status(404).json({ error: "No friendship found." });
+  const r = await db.query(
+    `DELETE FROM friendships
+     WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)`,
+    [req.userId, other.id]
+  );
+  if (!r.rowCount) return res.status(404).json({ error: "No friendship found." });
   res.json({ ok: true });
 });
 
-app.get("/api/posts", (req, res) => {
-  const tmdb = req.query.tmdb_id !== undefined ? toInt(req.query.tmdb_id, -1) : null;  const limit = Math.min(Math.max(toInt(req.query.limit, 50), 1), 100);
+app.get("/api/posts", async (req, res) => {
+  const tmdb = req.query.tmdb_id !== undefined ? toInt(req.query.tmdb_id, -1) : null;
+  const limit = Math.min(Math.max(toInt(req.query.limit, 50), 1), 100);
   const offset = Math.max(toInt(req.query.offset, 0), 0);
   res.json(
-    db
-      .prepare(
-        `SELECT p.id, p.tmdb_id, p.title, p.body, p.created_at, u.username,
-                (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
-         FROM posts p JOIN users u ON u.id = p.user_id
-         WHERE (:tmdb IS NULL OR p.tmdb_id = :tmdb)
-         ORDER BY p.created_at DESC, p.id DESC
-         LIMIT :limit OFFSET :offset`
-      )
-      .all({ tmdb, limit, offset })
+    await db.all(
+      `SELECT p.id, p.tmdb_id, p.title, p.body, p.created_at, u.username,
+              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
+       FROM posts p JOIN users u ON u.id = p.user_id
+       WHERE ($1::int IS NULL OR p.tmdb_id = $1::int)
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT $2 OFFSET $3`,
+      [tmdb, limit, offset]
+    )
   );
 });
 
-app.post("/api/posts", requireAuth, (req, res) => {
+app.post("/api/posts", requireAuth, async (req, res) => {
   const { title, body, tmdb_id } = req.body ?? {};
   if (!isStr(title) || !title.trim() || title.length > 120)
     return res.status(400).json({ error: "Title is required (max 120 characters)." });
@@ -415,51 +408,54 @@ app.post("/api/posts", requireAuth, (req, res) => {
   const tmdb = tmdb_id == null ? null : toInt(tmdb_id);
   if (tmdb_id != null && (!tmdb || tmdb < 1)) return res.status(400).json({ error: "Invalid movie id." });
 
-  const r = db
-    .prepare("INSERT INTO posts (user_id, tmdb_id, title, body) VALUES (?, ?, ?, ?)")
-    .run(req.userId, tmdb, title.trim(), body.trim());
-  res.status(201).json({ id: Number(r.lastInsertRowid) });
+  const post = await db.one(
+    "INSERT INTO posts (user_id, tmdb_id, title, body) VALUES ($1, $2, $3, $4) RETURNING id",
+    [req.userId, tmdb, title.trim(), body.trim()]
+  );
+  res.status(201).json({ id: post.id });
 });
 
-app.delete("/api/posts/:id", requireAuth, (req, res) => {
-  const r = db
-    .prepare("DELETE FROM posts WHERE id = ? AND user_id = ?")
-    .run(toInt(req.params.id, -1), req.userId);
-  if (!r.changes) return res.status(404).json({ error: "Post not found (or not yours)." });
+app.delete("/api/posts/:id", requireAuth, async (req, res) => {
+  const r = await db.query("DELETE FROM posts WHERE id = $1 AND user_id = $2", [
+    toInt(req.params.id, -1),
+    req.userId,
+  ]);
+  if (!r.rowCount) return res.status(404).json({ error: "Post not found (or not yours)." });
   res.json({ ok: true });
 });
 
-app.get("/api/posts/:id/comments", (req, res) => {
+app.get("/api/posts/:id/comments", async (req, res) => {
   res.json(
-    db
-      .prepare(
-        `SELECT c.id, c.body, c.created_at, u.username
-         FROM comments c JOIN users u ON u.id = c.user_id
-         WHERE c.post_id = ? ORDER BY c.created_at ASC, c.id ASC`
-      )
-      .all(toInt(req.params.id, -1))
+    await db.all(
+      `SELECT c.id, c.body, c.created_at, u.username
+       FROM comments c JOIN users u ON u.id = c.user_id
+       WHERE c.post_id = $1 ORDER BY c.created_at ASC, c.id ASC`,
+      [toInt(req.params.id, -1)]
+    )
   );
 });
 
-app.post("/api/posts/:id/comments", requireAuth, (req, res) => {
+app.post("/api/posts/:id/comments", requireAuth, async (req, res) => {
   const postId = toInt(req.params.id, -1);
   const { body } = req.body ?? {};
   if (!isStr(body) || !body.trim() || body.length > 1000)
     return res.status(400).json({ error: "Comment is required (max 1000 characters)." });
-  if (!db.prepare("SELECT 1 FROM posts WHERE id = ?").get(postId))
+  if (!(await db.one("SELECT 1 FROM posts WHERE id = $1", [postId])))
     return res.status(404).json({ error: "Post not found." });
 
-  const r = db
-    .prepare("INSERT INTO comments (post_id, user_id, body) VALUES (?, ?, ?)")
-    .run(postId, req.userId, body.trim());
-  res.status(201).json({ id: Number(r.lastInsertRowid) });
+  const comment = await db.one(
+    "INSERT INTO comments (post_id, user_id, body) VALUES ($1, $2, $3) RETURNING id",
+    [postId, req.userId, body.trim()]
+  );
+  res.status(201).json({ id: comment.id });
 });
 
-app.delete("/api/comments/:id", requireAuth, (req, res) => {
-  const r = db
-    .prepare("DELETE FROM comments WHERE id = ? AND user_id = ?")
-    .run(toInt(req.params.id, -1), req.userId);
-  if (!r.changes) return res.status(404).json({ error: "Comment not found (or not yours)." });
+app.delete("/api/comments/:id", requireAuth, async (req, res) => {
+  const r = await db.query("DELETE FROM comments WHERE id = $1 AND user_id = $2", [
+    toInt(req.params.id, -1),
+    req.userId,
+  ]);
+  if (!r.rowCount) return res.status(404).json({ error: "Comment not found (or not yours)." });
   res.json({ ok: true });
 });
 
