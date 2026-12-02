@@ -1,3 +1,4 @@
+import "./nav.js";
 const $ = (id) => document.getElementById(id);
 const set = (id, text) => { if ($(id)) $(id).textContent = text; };
 
@@ -29,6 +30,8 @@ async function initAuth() {
     if (res.ok) me = await res.json();
   } catch { /* server not running: stay in logged-out mode */ }
   if (!me) return null;
+
+  document.querySelectorAll("[data-auth-only]").forEach((el) => (el.hidden = false));
 
   const buttons = document.querySelector(".auth-buttons");
   if (buttons) {
