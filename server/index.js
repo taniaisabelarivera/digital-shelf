@@ -298,8 +298,21 @@ app.get("/api/users/:username", requireAuth, async (req, res) => {
      WHERE user_id = $1 AND liked = 1 ORDER BY updated_at DESC LIMIT 50`,
     [user.id]
   );
+  let relationship = "none";
+  if (user.id === req.userId) {
+    relationship = "self";
+  } else {
+    const f = await db.one(
+      `SELECT requester_id, status FROM friendships
+       WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)`,
+      [req.userId, user.id]
+    );
+    if (f?.status === "accepted") relationship = "friends";
+    else if (f?.status === "pending") relationship = f.requester_id === req.userId ? "outgoing" : "incoming";
+  }
+
   const { id, ...profile } = user;
-  res.json({ ...profile, liked });
+  res.json({ ...profile, liked, relationship });
 });
 
 app.get("/api/friends", requireAuth, async (req, res) => {

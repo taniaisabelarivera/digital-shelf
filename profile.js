@@ -100,7 +100,7 @@ async function loadMatches() {
     const list = document.getElementById("matches-list");
     list.innerHTML = matches.length
       ? matches.map((m) =>
-          `<li><strong>${esc(m.username)}</strong> ${m.similarity}% match (${m.shared_likes} shared likes)</li>`).join("")
+          `<li><a href="/user.html?u=${encodeURIComponent(m.username)}" style="color:#7f50cd"><strong>${esc(m.username)}</strong></a> ${m.similarity}% match (${m.shared_likes} shared likes)</li>`).join("")
       : "<li>No matches yet. Like more movies!</li>";
     document.getElementById("matches").hidden = false;
   } catch { /* matches are optional */ }

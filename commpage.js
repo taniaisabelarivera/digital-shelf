@@ -15,6 +15,12 @@ function el(tag, text, cls) {
   return node;
 }
 
+function userLink(name) {
+  const a = el("a", name, "user-link");
+  a.href = `/user.html?u=${encodeURIComponent(name)}`;
+  return a;
+}
+
 async function setupMovieMode() {
   const back = el("a", "← Back to movie");
   back.id = "back-link";
@@ -42,14 +48,16 @@ async function loadComments(postId, box) {
   }
   for (const c of comments) {
     const item = el("div", undefined, "comment");
-    item.append(el("strong", c.username), el("span", ` · ${c.created_at}`, "meta"), el("p", c.body));
+    item.append(userLink(c.username), el("span", ` · ${c.created_at}`, "meta"), el("p", c.body));
     box.append(item);
   }
 }
 
 function renderPost(p) {
   const card = el("article", undefined, "post");
-  card.append(el("h3", p.title), el("small", `by ${p.username} · ${p.created_at}`, "meta"));
+  const meta = el("small", undefined, "meta");
+  meta.append("by ", userLink(p.username), ` · ${p.created_at}`);
+  card.append(el("h3", p.title), meta);
 
   if (!tmdbId && p.tmdb_id) {
     const link = el("a", "View movie forum", "movie-link");

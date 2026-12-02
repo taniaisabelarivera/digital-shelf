@@ -219,3 +219,13 @@ button.btn:hover,
   .title { font-size: 40px; }
   .post { padding: 14px; }
 }
+
+.user-link {
+  color: #d1c4f7;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+.user-link:hover {
+  text-decoration: underline;
+}

@@ -129,8 +129,9 @@ body {
   color: #444;
 }
 
-#avatar {
-  background: #dbd9d9;
+#avatar,
+#user-avatar {
+  background: #dbd9d9 center / cover no-repeat;
   width: 150px;
   height: 150px;
   border-radius: 15px;
@@ -260,9 +261,12 @@ footer {
     text-align: center;
   }
 
-  #avatar {
-    width: 100px;
-    height: 100px;
+  #avatar,
+  #user-avatar {
+    background: #dbd9d9 center / cover no-repeat;
+    width: 150px;
+    height: 150px;
+    border-radius: 15px;
   }
 }
 

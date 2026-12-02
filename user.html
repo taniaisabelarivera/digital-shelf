@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>User | Digital Shelf</title>
+  <link rel="stylesheet" href="./profile_style.css">
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+</head>
+<body>
+  <main>
+    <div class="site-header">
+      <div class="user-info">
+        <a href="/profile.html" class="avatar" aria-label="Go to your profile"></a>
+        <a class="site-name" href="/index.html">Digital Shelf</a>
+      </div>
+      <nav class="auth-buttons">
+        <a href="/login.html" class="btn btn-login">Log In</a>
+        <a href="/signup.html" class="btn btn-signup">Sign Up</a>
+      </nav>
+    </div>
+
+    <p id="user-message" style="color:white;text-align:center;padding:40px" hidden></p>
+
+    <div class="profile-card" id="user-card" hidden>
+      <div class="profile-top">
+        <div id="user-avatar"></div>
+        <div class="profile-info">
+          <h1 id="user-name"></h1>
+          <p id="user-bio" style="white-space:pre-wrap"></p>
+          <p id="user-since"></p>
+          <button type="button" id="friend-btn" class="btn btn-login"></button>
+          <p id="friend-error" role="alert" style="color:#c0392b"></p>
+        </div>
+      </div>
+      <div class="profile-stats">
+        <div class="stat"><span class="stat-number" id="u-completed">0</span><span class="stat-label">Movies Completed</span></div>
+        <div class="stat"><span class="stat-number" id="u-friends">0</span><span class="stat-label">Friends Made</span></div>
+        <div class="stat"><span class="stat-number" id="u-dropped">0</span><span class="stat-label">Movies Dropped</span></div>
+      </div>
+    </div>
+
+    <div id="my-stuff"><h3 id="liked-heading">Liked Movies</h3></div>
+    <div id="content"></div>
+  </main>
+
+  <script type="module" src="auth.js"></script>
+  <script type="module" src="user.js"></script>
+</body>
+</html>
