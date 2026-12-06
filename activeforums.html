@@ -4,14 +4,28 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Active Forums | Digital Shelf</title>
-  <link rel="stylesheet" href="placeholder_style.css">
+  <link rel="stylesheet" href="activeforums_style.css">
   <link rel="icon" href="/favicon.ico" type="image/x-icon">
 </head>
 <body>
   <main>
     <h1 class="title">Active Forums</h1>
-    <p class="placeholder-text">Coming soon.</p>
+
+    <div class="forums-toolbar">
+      <label for="window">Show activity from</label>
+      <select id="window">
+        <option value="7">the last 7 days</option>
+        <option value="30">the last 30 days</option>
+        <option value="">all time</option>
+      </select>
+      <a class="btn" href="/communitypage.html">All discussions</a>
+    </div>
+
+    <p id="forums-status" role="status"></p>
+    <ol id="forums-list"></ol>
   </main>
+
   <script type="module" src="auth.js"></script>
+  <script type="module" src="activeforums.js"></script>
 </body>
 </html>

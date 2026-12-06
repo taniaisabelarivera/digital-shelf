@@ -472,6 +472,45 @@ app.delete("/api/comments/:id", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+app.get("/api/forums/active", async (req, res) => {
+  const days = req.query.days !== undefined ? toInt(req.query.days, null) : null;
+  const limit = Math.min(Math.max(toInt(req.query.limit, 20), 1), 50);
+  res.json(
+    await db.all(
+      `WITH activity AS (
+         SELECT p.tmdb_id, p.created_at, 'post' AS kind
+         FROM posts p WHERE p.tmdb_id IS NOT NULL
+         UNION ALL
+         SELECT p.tmdb_id, c.created_at, 'comment'
+         FROM comments c JOIN posts p ON p.id = c.post_id
+         WHERE p.tmdb_id IS NOT NULL
+       ),
+       top AS (
+         SELECT tmdb_id,
+                COUNT(*) FILTER (WHERE kind = 'post')    AS post_count,
+                COUNT(*) FILTER (WHERE kind = 'comment') AS comment_count,
+                MAX(created_at)                          AS last_activity
+         FROM activity
+         WHERE ($1::int IS NULL OR created_at > now() - make_interval(days => $1::int))
+         GROUP BY tmdb_id
+         ORDER BY COUNT(*) DESC, MAX(created_at) DESC
+         LIMIT $2
+       )
+       SELECT t.*, lp.title AS latest_title, lp.username AS latest_author
+       FROM top t
+       LEFT JOIN LATERAL (
+         SELECT p.title, u.username
+         FROM posts p JOIN users u ON u.id = p.user_id
+         WHERE p.tmdb_id = t.tmdb_id
+         ORDER BY p.created_at DESC, p.id DESC
+         LIMIT 1
+       ) lp ON true
+       ORDER BY (t.post_count + t.comment_count) DESC, t.last_activity DESC`,
+      [days && days > 0 ? days : null, limit]
+    )
+  );
+});
+
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 
 if (existsSync(DIST)) app.use(express.static(DIST));
