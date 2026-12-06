@@ -61,6 +61,15 @@ create table if not exists comments (
 create index if not exists idx_comments_post on comments (post_id);
 create index if not exists idx_comments_user on comments (user_id);
 
+-- Users you've swiped left on in Find Friends.
+create table if not exists passes (
+  user_id    integer not null references users(id) on delete cascade,
+  passed_id  integer not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, passed_id),
+  check (user_id <> passed_id)
+);
+
 -- Feeds the three profile stats directly.
 create or replace view user_stats with (security_invoker = true) as
 select u.id as user_id,
@@ -78,3 +87,4 @@ alter table user_movies enable row level security;
 alter table friendships enable row level security;
 alter table posts       enable row level security;
 alter table comments    enable row level security;
+alter table passes      enable row level security;

@@ -284,6 +284,55 @@ app.get("/api/matches", requireAuth, async (req, res) => {
   );
 });
 
+app.get("/api/discover", requireAuth, async (req, res) => {
+  res.json(
+    await db.all(
+      `SELECT u.username, u.bio, u.avatar_url,
+              s.shared AS shared_likes,
+              s.movies AS shared_movies,
+              COALESCE(ROUND(100.0 * s.shared / NULLIF(
+                (SELECT COUNT(*) FROM user_movies WHERE user_id = $1 AND liked = 1)
+                + (SELECT COUNT(*) FROM user_movies WHERE user_id = u.id AND liked = 1)
+                - s.shared, 0), 1), 0) AS similarity,
+              EXISTS (SELECT 1 FROM friendships f
+                      WHERE f.requester_id = u.id AND f.addressee_id = $1 AND f.status = 'pending') AS likes_you
+       FROM users u
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*) AS shared,
+                COALESCE(json_agg(json_build_object(
+                  'tmdb_id', o.tmdb_id,
+                  'title', COALESCE(o.title, mine.title),
+                  'poster_path', COALESCE(o.poster_path, mine.poster_path),
+                  'release_date', COALESCE(o.release_date, mine.release_date)
+                ) ORDER BY o.updated_at DESC), '[]'::json) AS movies
+         FROM user_movies o
+         JOIN user_movies mine ON mine.tmdb_id = o.tmdb_id AND mine.user_id = $1 AND mine.liked = 1
+         WHERE o.user_id = u.id AND o.liked = 1
+       ) s
+       WHERE u.id <> $1
+         AND NOT EXISTS (
+           SELECT 1 FROM friendships f
+           WHERE (f.requester_id = $1 AND f.addressee_id = u.id)
+              OR (f.requester_id = u.id AND f.addressee_id = $1 AND f.status IN ('accepted','declined')))
+         AND NOT EXISTS (SELECT 1 FROM passes p WHERE p.user_id = $1 AND p.passed_id = u.id)
+       ORDER BY similarity DESC, s.shared DESC, u.created_at DESC
+       LIMIT 30`,
+      [req.userId]
+    )
+  );
+});
+
+app.post("/api/passes/:username", requireAuth, async (req, res) => {
+  const other = await findUserByName(req.params.username);
+  if (!other) return res.status(404).json({ error: "User not found" });
+  if (other.id === req.userId) return res.status(400).json({ error: "You can't pass on yourself." });
+  await db.query(
+    "INSERT INTO passes (user_id, passed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    [req.userId, other.id]
+  );
+  res.status(201).json({ ok: true });
+});
+
 app.get("/api/users/:username", requireAuth, async (req, res) => {
   const user = await db.one(
     `SELECT u.id, u.username, u.bio, u.avatar_url, u.created_at,
