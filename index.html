@@ -14,9 +14,12 @@
     <h1 class="title">Digital Shelf</h1>
 
     <div class="search">
-      <form action="/search.html" method="get" role="search">
-        <input type="search" id="query" name="q" placeholder="I'm curious about..." aria-label="Search movies">
+      <form id="search-form" role="search">
+        <input type="search" id="query" name="q" placeholder="I'm curious about..." aria-label="Search movies" autocomplete="off">
       </form>
+      <select id="genre" aria-label="Filter by genre">
+        <option value="">All genres</option>
+      </select>
     </div>
 
     <!-- Hidden while the user is searching -->
@@ -49,12 +52,8 @@
     </section>
   </main>
 
-  <footer>
-    <a href="/profile.html">Profile</a>
-    <a href="/communitypage.html">Community</a>
-  </footer>
-
   <script type="module" src="auth.js"></script>
   <script type="module" src="mainpage.js"></script>
+  <script type="module" src="theme.js"></script>
 </body>
 </html>
