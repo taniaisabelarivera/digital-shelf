@@ -4,15 +4,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Find Friends | Digital Shelf</title>
-  <link rel="stylesheet" href="placeholder_style.css">
+  <link rel="stylesheet" href="findfriends_style.css">
   <link rel="icon" href="/favicon.ico" type="image/x-icon">
 </head>
 <body>
   <main>
     <h1 class="title">Find Friends</h1>
-    <p class="placeholder-text">Coming soon.</p>
+    <p class="subtitle">Swipe right to send a friend request, left to skip.</p>
+
+    <div id="deck" aria-live="polite"></div>
+
+    <div class="swipe-actions" id="actions" hidden>
+      <button type="button" id="pass-btn" class="round pass" aria-label="Skip">✕</button>
+      <button type="button" id="like-btn" class="round like" aria-label="Send friend request">♥</button>
+    </div>
+
+    <p id="ff-status" role="status"></p>
   </main>
+
   <script type="module" src="auth.js"></script>
+<<<<<<< HEAD
   <script type="module" src="theme.js"></script>
+=======
+  <script type="module" src="findfriends.js"></script>
+>>>>>>> 5d28f11738a45f5d897fabb76966b0220b87a943
 </body>
 </html>

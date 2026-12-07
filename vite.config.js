@@ -1,19 +1,22 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 
-// Multi-page build: every HTML page must be listed here or it won't ship.
+const page = (file) => resolve(import.meta.dirname, file);
+
 export default defineConfig({
-  // In dev, forward /api calls to the Express server (npm run server).
   server: { proxy: { "/api": "http://localhost:3000" } },
   build: {
     rollupOptions: {
       input: {
-        main: resolve(import.meta.dirname, "index.html"),
-        login: resolve(import.meta.dirname, "login.html"),
-        signup: resolve(import.meta.dirname, "signup.html"),
-        profile: resolve(import.meta.dirname, "profile.html"),
-        movie: resolve(import.meta.dirname, "movie.html"),
-        community: resolve(import.meta.dirname, "communitypage.html"),
+        main: page("index.html"),
+        login: page("login.html"),
+        signup: page("signup.html"),
+        profile: page("profile.html"),
+        user: page("user.html"),
+        movie: page("movie.html"),
+        community: page("communitypage.html"),
+        activeforums: page("activeforums.html"),
+        findfriends: page("findfriends.html"),
       },
     },
   },

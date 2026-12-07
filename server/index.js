@@ -284,6 +284,55 @@ app.get("/api/matches", requireAuth, async (req, res) => {
   );
 });
 
+app.get("/api/discover", requireAuth, async (req, res) => {
+  res.json(
+    await db.all(
+      `SELECT u.username, u.bio, u.avatar_url,
+              s.shared AS shared_likes,
+              s.movies AS shared_movies,
+              COALESCE(ROUND(100.0 * s.shared / NULLIF(
+                (SELECT COUNT(*) FROM user_movies WHERE user_id = $1 AND liked = 1)
+                + (SELECT COUNT(*) FROM user_movies WHERE user_id = u.id AND liked = 1)
+                - s.shared, 0), 1), 0) AS similarity,
+              EXISTS (SELECT 1 FROM friendships f
+                      WHERE f.requester_id = u.id AND f.addressee_id = $1 AND f.status = 'pending') AS likes_you
+       FROM users u
+       CROSS JOIN LATERAL (
+         SELECT COUNT(*) AS shared,
+                COALESCE(json_agg(json_build_object(
+                  'tmdb_id', o.tmdb_id,
+                  'title', COALESCE(o.title, mine.title),
+                  'poster_path', COALESCE(o.poster_path, mine.poster_path),
+                  'release_date', COALESCE(o.release_date, mine.release_date)
+                ) ORDER BY o.updated_at DESC), '[]'::json) AS movies
+         FROM user_movies o
+         JOIN user_movies mine ON mine.tmdb_id = o.tmdb_id AND mine.user_id = $1 AND mine.liked = 1
+         WHERE o.user_id = u.id AND o.liked = 1
+       ) s
+       WHERE u.id <> $1
+         AND NOT EXISTS (
+           SELECT 1 FROM friendships f
+           WHERE (f.requester_id = $1 AND f.addressee_id = u.id)
+              OR (f.requester_id = u.id AND f.addressee_id = $1 AND f.status IN ('accepted','declined')))
+         AND NOT EXISTS (SELECT 1 FROM passes p WHERE p.user_id = $1 AND p.passed_id = u.id)
+       ORDER BY similarity DESC, s.shared DESC, u.created_at DESC
+       LIMIT 30`,
+      [req.userId]
+    )
+  );
+});
+
+app.post("/api/passes/:username", requireAuth, async (req, res) => {
+  const other = await findUserByName(req.params.username);
+  if (!other) return res.status(404).json({ error: "User not found" });
+  if (other.id === req.userId) return res.status(400).json({ error: "You can't pass on yourself." });
+  await db.query(
+    "INSERT INTO passes (user_id, passed_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    [req.userId, other.id]
+  );
+  res.status(201).json({ ok: true });
+});
+
 app.get("/api/users/:username", requireAuth, async (req, res) => {
   const user = await db.one(
     `SELECT u.id, u.username, u.bio, u.avatar_url, u.created_at,
@@ -470,6 +519,45 @@ app.delete("/api/comments/:id", requireAuth, async (req, res) => {
   ]);
   if (!r.rowCount) return res.status(404).json({ error: "Comment not found (or not yours)." });
   res.json({ ok: true });
+});
+
+app.get("/api/forums/active", async (req, res) => {
+  const days = req.query.days !== undefined ? toInt(req.query.days, null) : null;
+  const limit = Math.min(Math.max(toInt(req.query.limit, 20), 1), 50);
+  res.json(
+    await db.all(
+      `WITH activity AS (
+         SELECT p.tmdb_id, p.created_at, 'post' AS kind
+         FROM posts p WHERE p.tmdb_id IS NOT NULL
+         UNION ALL
+         SELECT p.tmdb_id, c.created_at, 'comment'
+         FROM comments c JOIN posts p ON p.id = c.post_id
+         WHERE p.tmdb_id IS NOT NULL
+       ),
+       top AS (
+         SELECT tmdb_id,
+                COUNT(*) FILTER (WHERE kind = 'post')    AS post_count,
+                COUNT(*) FILTER (WHERE kind = 'comment') AS comment_count,
+                MAX(created_at)                          AS last_activity
+         FROM activity
+         WHERE ($1::int IS NULL OR created_at > now() - make_interval(days => $1::int))
+         GROUP BY tmdb_id
+         ORDER BY COUNT(*) DESC, MAX(created_at) DESC
+         LIMIT $2
+       )
+       SELECT t.*, lp.title AS latest_title, lp.username AS latest_author
+       FROM top t
+       LEFT JOIN LATERAL (
+         SELECT p.title, u.username
+         FROM posts p JOIN users u ON u.id = p.user_id
+         WHERE p.tmdb_id = t.tmdb_id
+         ORDER BY p.created_at DESC, p.id DESC
+         LIMIT 1
+       ) lp ON true
+       ORDER BY (t.post_count + t.comment_count) DESC, t.last_activity DESC`,
+      [days && days > 0 ? days : null, limit]
+    )
+  );
 });
 
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
